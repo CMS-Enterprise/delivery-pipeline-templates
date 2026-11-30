@@ -24,6 +24,9 @@ USER 0
 # The glob covers both interpreter layouts the base image has shipped
 # (/opt/python/<ver> and /usr/local); the find fails the build if pip survives
 # anywhere, so a base image change cannot make the removal silently miss again.
+# That includes pip wheels: ensurepip's bundled wheel and the system Python's
+# python3-wheels copy each carry a full pip, which Xray unpacks and reports
+# (msgpack 1.1.2, urllib3 2.7.0, setuptools 70.3.0 via pkg_resources).
 # OS_PATCH_DATE changes daily (jfrogBuildPublish sets it), so a layer cache
 # never serves an OS upgrade older than a day.
 ARG OS_PATCH_DATE
@@ -31,8 +34,11 @@ RUN echo "OS packages as of ${OS_PATCH_DATE:-unset}" && \
   dnf upgrade -y --nodocs && dnf clean all && rm -rf /var/cache/dnf && \
   rm -rf /home/python/python-env \
     /opt/python/*/lib/python3.*/site-packages/pip* \
-    /usr/local/lib/python3.*/site-packages/pip* && \
-  leftover="$(find / -xdev -type d -path '*/site-packages/pip' -print)" && \
+    /usr/local/lib/python3.*/site-packages/pip* \
+    /opt/python/*/lib/python3.*/ensurepip/_bundled/pip-*.whl \
+    /usr/local/lib/python3.*/ensurepip/_bundled/pip-*.whl \
+    /usr/share/python3-wheels/pip-*.whl && \
+  leftover="$(find / -xdev \( -type d -path '*/site-packages/pip' -o -type f -name 'pip-*.whl' \) -print)" && \
   if [ -n "$leftover" ]; then echo "pip still present: $leftover" >&2; exit 1; fi
 COPY --from=builder --chown=1001:1001 /home/python/python-env /home/python/python-env
 COPY --from=builder --chown=1001:1001 /app /app
