@@ -579,67 +579,20 @@ pipeline {
 
         // ─── Image Tests ───
         // Each test pod runs the promoted (scanned) image as a native sidecar,
-        // so tests reach it on localhost. Steps run in sequence per service to
-        // keep one test pod per service alive at a time.
+        // so tests reach it on localhost. imageTests verifies the signature and
+        // the SBOM attestation first; demos/Jenkinsfile.cd runs the same step.
         stage('Image Tests') {
             when { expression { has_services } }
             steps {
                 script {
-                    def pull_secret = imagePullSecret(
-                        name: imageTestConfig.image_pull_secret,
+                    imageTests(
+                        images: selected.collectEntries { svc -> [(svc.name): verifiedImages[svc.name]] },
+                        app_targets: appTargets,
+                        cosign: cosignConfig,
                         registry: jfrogConfig.registry,
                         credential: jfrogConfig.credential,
-                        stage: 'Image Tests: pull secret'
+                        image_pull_secret: imageTestConfig.image_pull_secret
                     )
-                    def branches = selected.collectEntries { svc ->
-                        def target = appTargets[svc.name]
-                        def image = verifiedImages[svc.name]
-                        def local_url = "http://localhost:${target.port}"
-                        def withApp = { String pod_file ->
-                            appSidecarPod([
-                                image: image,
-                                port: target.port,
-                                run_as_user: target.uid,
-                                probe_path: target.health,
-                                image_pull_secret: pull_secret
-                            ], readTrusted(pod_file))
-                        }
-                        // A sidecar that cannot be pulled leaves its pod Pending
-                        // forever; the plugin's pull-backoff check does not cover
-                        // init containers, so bound each service's tests.
-                        ["Image Tests: ${svc.name}": { timeout(time: 20, unit: 'MINUTES') {
-                            // Verify the signature before consuming the image.
-                            cosignVerify(cosignConfig + [
-                                image: image,
-                                stage: "Cosign Verify: ${svc.name}"
-                            ])
-                            smokeTest(
-                                url: "${local_url}${target.health}",
-                                retries: 3,
-                                retry_delay_seconds: 5,
-                                pod_yaml: withApp('resources/pods/curl.yaml'),
-                                stage: "Smoke: ${svc.name}"
-                            )
-                            playwrightTest(
-                                base_url: local_url,
-                                selenium_url: '',
-                                working_dir: 'demos/e2e',
-                                workers: 2,
-                                output_name: "playwright-${svc.name}",
-                                pod_yaml: withApp('resources/pods/playwright.yaml'),
-                                stage: "Playwright: ${svc.name}"
-                            )
-                            jmeterTest(
-                                test_plan: "demos/${svc.name}/tests/jmeter/test-plan.jmx",
-                                properties: [HOST: 'localhost', PORT: target.port],
-                                output_name: "jmeter-${svc.name}",
-                                pod_yaml: withApp('resources/pods/jmeter.yaml'),
-                                stage: "JMeter: ${svc.name}"
-                            )
-                        } }]
-                    }
-                    branches.failFast = false
-                    parallel branches
                 }
             }
         }

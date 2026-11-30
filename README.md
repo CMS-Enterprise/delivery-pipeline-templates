@@ -99,6 +99,8 @@ the tables below record what it has exercised. Draft as of demo build 288
 | `cosignSign` | Sign image with cosign + AWS KMS | KMS key (demo: `alias/cosign`, override with `COSIGN_KMS_KEY_ARN`); `kms:Sign` for the assumed role; `jfrog-credentials` | Sign and Attest (after promotion) |
 | `cosignAttest` | Attach SBOM attestation | Same as `cosignSign` | Sign and Attest (after promotion) |
 | `cosignVerify` | Verify image signature | `public_key` (demo: `demos/cosign.pub`) or the KMS key; `jfrog-credentials` | Image Tests |
+| `verifyAttestation` | Verify the SBOM attestation with cosign and scan the attested SBOM with trivy | Same key as `cosignVerify`; `jfrog-credentials` | Image Tests |
+| `imageTests` | Per-service signature and attestation checks, then smoke, Playwright and JMeter against the image as a sidecar | `jfrog-credentials`; image pull Secret | Image Tests (`demos/Jenkinsfile`, `demos/Jenkinsfile.cd`) |
 | `awsAssumeRole` | AWS STS AssumeRole | `AWS_DEMO_ACCOUNT_ID` (optionally `AWS_DEMO_ROLE_NAME`, `AWS_DEMO_CREDENTIAL_ID`; the pod identity when no credential) | Build (cache, cosign), Terraform Plan (dev) |
 | `terraformDeploy` | Terraform init/plan/apply from the pinned IronBank image | Same as `awsAssumeRole` | Terraform Plan (dev), plan only |
 | `s3CacheSync` | Restore/save build caches in S3 | `S3_BUILD_CACHE_BUCKET`; the `AWS_DEMO_ACCOUNT_ID` role, assumed at the start of Build | Build and Test steps, skipped when the bucket is unset; best effort |
