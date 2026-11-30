@@ -8,20 +8,20 @@ defineEmits<{ navigate: [page: "home" | "about"] }>();
     <div class="container">
       <a
         class="nav-brand"
-        href="#"
+        href="/"
         @click.prevent="$emit('navigate', 'home')"
       >RoboCare Health</a>
       <ul class="nav-links">
         <li>
           <a
-            href="#"
+            href="/"
             :class="{ active: currentPage === 'home' }"
             @click.prevent="$emit('navigate', 'home')"
           >Home</a>
         </li>
         <li>
           <a
-            href="#"
+            href="/about"
             :class="{ active: currentPage === 'about' }"
             @click.prevent="$emit('navigate', 'about')"
           >About</a>

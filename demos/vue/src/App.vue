@@ -2,13 +2,35 @@
 import NavBar from "./components/NavBar.vue";
 import HomeView from "./views/HomeView.vue";
 import AboutView from "./views/AboutView.vue";
-import { ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 
-const currentPage = ref<"home" | "about">("home");
+type Page = "home" | "about";
 
-function navigate(page: "home" | "about") {
+// The page follows the URL path, so /about loads the About view directly (nginx
+// serves index.html for every path) and the back button works.
+const paths: Record<Page, string> = { home: "/", about: "/about" };
+
+function pageFor(pathname: string): Page {
+  return pathname.replace(/\/+$/, "") === paths.about ? "about" : "home";
+}
+
+const currentPage = ref<Page>(
+  typeof window === "undefined" ? "home" : pageFor(window.location.pathname),
+);
+
+function navigate(page: Page) {
+  if (page !== currentPage.value) {
+    window.history.pushState({}, "", paths[page]);
+  }
   currentPage.value = page;
 }
+
+function onPopState() {
+  currentPage.value = pageFor(window.location.pathname);
+}
+
+onMounted(() => window.addEventListener("popstate", onPopState));
+onUnmounted(() => window.removeEventListener("popstate", onPopState));
 </script>
 
 <template>

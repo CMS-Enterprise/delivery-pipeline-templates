@@ -31,4 +31,10 @@ describe('NavBar', () => {
     await wrapper.get('.nav-brand').trigger('click');
     expect(wrapper.emitted('navigate')).toEqual([['home']]);
   });
+
+  it('links to real paths, so /about can be opened directly', () => {
+    const wrapper = mount(NavBar, { props: { currentPage: 'home' } });
+    const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'));
+    expect(hrefs).toEqual(['/', '/', '/about']);
+  });
 });
