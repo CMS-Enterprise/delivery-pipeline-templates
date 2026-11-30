@@ -35,44 +35,54 @@ def call(Map config = [:]) {
 
     def found = false
     try {
-        def response = ''
+        def verdict = ''
         podTemplate(yaml: config.pod_yaml ?: readTrusted('resources/pods/curl.yaml')) {
             node(POD_LABEL) {
+                // The curl pod's image carries jq. The controller has no JSON
+                // step (no pipeline-utility-steps), and the sandbox would need
+                // a JSON class approving, so the response is read in the shell.
                 container('curl') {
                     withCredentials([usernamePassword(credentialsId: credential,
                             usernameVariable: 'GH_USER', passwordVariable: 'GH_TOKEN')]) {
-                        withEnv(["PR_URL=${url}"]) {
-                            // Single-quoted: the token is expanded by the shell only.
-                            response = sh(returnStdout: true, script: '''
+                        withEnv(["PR_URL=${url}", "PR_FLAG=${flag}"]) {
+                            // Single-quoted: the token is expanded by the shell
+                            // only. Prints "none", or "<number> true|false".
+                            verdict = sh(returnStdout: true, script: '''
                                 set +x
                                 curl -sSf --max-time 30 \
                                     -H "Authorization: Bearer $GH_TOKEN" \
                                     -H "Accept: application/vnd.github+json" \
-                                    "$PR_URL"
-                            ''')
+                                    "$PR_URL" |
+                                jq -r --arg flag "$PR_FLAG" '
+                                    (if type == "array" then .[0] else . end) as $pr
+                                    | if $pr == null then "none"
+                                      else "\\($pr.number) \\(($pr.body // "")
+                                          | split("\\n")
+                                          | map(gsub("^\\\\s+|\\\\s+$"; ""))
+                                          | index($flag) != null)"
+                                      end'
+                            ''').trim()
                         }
                     }
                 }
             }
         }
-        // readJSON (pipeline-utility-steps) rather than a JSON class, which
-        // the sandbox would need approving.
-        def parsed = readJSON(text: response)
-        def prs = parsed instanceof List ? parsed : [parsed]
-        if (!prs) {
+        if (verdict == 'none') {
             echo "prDescriptionFlag: no open pull request for ${branch}; ${flag} not set"
             return false
         }
-        def pr = prs[0]
-        // An empty description is JSONNull, which Groovy does not treat as null.
-        def body = pr.body instanceof String ? pr.body : ''
-        def lines = body.readLines().collect { it.trim() }
-        found = lines.contains(flag)
-        echo "prDescriptionFlag: PR #${pr.number} ${found ? 'has' : 'does not have'} ${flag}"
+        def parts = verdict.tokenize(' ')
+        if (parts.size() != 2 || !(parts[1] in ['true', 'false'])) {
+            error("unexpected verdict '${verdict}'")
+        }
+        found = parts[1] == 'true'
+        echo "prDescriptionFlag: PR #${parts[0]} ${found ? 'has' : 'does not have'} ${flag}"
     } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException err) {
         // An aborted build stays aborted.
         throw err
-    } catch (Exception err) {
+    } catch (Throwable err) {
+        // Throwable, not Exception: a missing step is a NoSuchMethodError,
+        // which must also leave the flag unset rather than fail the build.
         echo "prDescriptionFlag: lookup failed (${err.message}); ${flag} not set"
         found = false
     }
