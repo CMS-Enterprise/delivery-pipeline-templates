@@ -91,7 +91,8 @@ the tables below record what it has exercised. Draft as of demo build 288
 | `smokeTest` | HTTP health check with retries | Image pull secret (above); dev deploy for the dev run | Image Tests; Dev Verification (commented) |
 | `playwrightTest` | Playwright browser tests | Image pull secret (above) | Image Tests; Dev Verification (commented) |
 | `jmeterTest` | JMeter load/smoke plans | Image pull secret (above) | Image Tests; Dev Verification (commented) |
-| `gitopsPromote` | Update image tags in the GitOps manifest repo | `github-org-token`; `overlays/dev` in the manifests repo | Update Image Tags |
+| `gitopsPromote` | Update image tags in the GitOps manifest repo | `github-org-token`; `overlays/dev` in the manifests repo | Update Image Tags, only when the PR description has a `/update-image-tags` line |
+| `prDescriptionFlag` | True when the build's pull request description has a given flag line | `github-org-token` | Fetch Source (decides Update Image Tags) |
 | `sonarqubeScan` | SonarQube analysis | SonarQube token credential and project key | Source Scans |
 | `snykCodeScan` | Snyk Code SAST scan | `snyk-api-token` | Source Scans (commented) |
 | `snykDependencyScan` | Snyk Open Source SCA scan | `snyk-api-token` | Not yet wired |

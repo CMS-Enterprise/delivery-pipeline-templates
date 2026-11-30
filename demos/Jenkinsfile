@@ -126,8 +126,18 @@ def jiraIssueKey(changeSets) {
     return null
 }
 
+// Branch this job builds. Also the head branch whose open pull request is
+// checked for the /update-image-tags flag.
+def source_branch = 'playground/a-new-attempt'
+
+// Update Image Tags pushes to the gitops repo and so moves dev. It runs only
+// when the build's pull request description has a line that is exactly this
+// flag; with no PR, no flag or a failed lookup, the stage is skipped.
+def update_image_tags_flag = '/update-image-tags'
+
 // State tracking for monorepo
 def selected = []           // Changed services requiring build
+def update_image_tags = false  // Set in Fetch Source from the PR description
 def has_services = false    // Flag to skip artifact stages on doc-only commits
 def stagingImages = [:]     // Per-service staging image coords
 def verifiedImages = [:]    // Per-service verified/prod image coords
@@ -275,7 +285,7 @@ pipeline {
             steps {
                 script {
                     def scmVars = checkout scmGit(
-                      branches: [[name: '*/playground/a-new-attempt']],
+                      branches: [[name: "*/${source_branch}"]],
                       extensions: [cleanBeforeCheckout()],
                       userRemoteConfigs: [[url: 'https://github.com/CMS-Enterprise/delivery-pipeline-templates.git']]
                     )
@@ -306,6 +316,12 @@ pipeline {
                     } else {
                         echo "No services changed (documentation-only commit)"
                     }
+
+                    update_image_tags = has_services && prDescriptionFlag(
+                        flag: update_image_tags_flag,
+                        branch: source_branch,
+                        credential: gitopsConfig.git_credential
+                    )
                 }
             }
         }
@@ -619,8 +635,9 @@ pipeline {
         }
 
         // ─── Update Image Tags (GitOps) ───
+        // Opt-in: only with /update-image-tags in the PR description.
         stage('Update Image Tags') {
-            when { expression { has_services } }
+            when { expression { update_image_tags } }
             steps {
                 script {
                     gitopsPromote(gitopsConfig + [
