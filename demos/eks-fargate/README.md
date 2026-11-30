@@ -166,7 +166,7 @@ paths come from `appTargets` in `demos/Jenkinsfile`:
 | Service | Port | UID | Health | CPU / memory |
 | --- | --- | --- | --- | --- |
 | nextjs | 3000 | 1000 | `/` | 250m / 512Mi |
-| vue | 3001 | 101 | `/` | 250m / 256Mi |
+| vue | 3001 | 997 | `/` | 250m / 256Mi |
 | sveltekit | 3002 | 1000 | `/` | 250m / 512Mi |
 | django | 3003 | 1001 | `/health` | 250m / 512Mi |
 | maven | 3004 | 1000 | `/health` | 500m / 1Gi |

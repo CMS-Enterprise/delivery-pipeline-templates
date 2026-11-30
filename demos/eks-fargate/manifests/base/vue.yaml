@@ -1,4 +1,4 @@
-# vue: port 3001 and uid 101 come from demos/vue/Dockerfile (EXPOSE,
+# vue: port 3001 and uid 997 come from demos/vue/Dockerfile (EXPOSE,
 # USER); / is the health path the pipeline's Image Tests use.
 apiVersion: apps/v1
 kind: Deployment
@@ -30,7 +30,7 @@ spec:
         - name: jfrog-pull
       securityContext:
         runAsNonRoot: true
-        runAsUser: 101
+        runAsUser: 997
         seccompProfile:
           type: RuntimeDefault
       containers:

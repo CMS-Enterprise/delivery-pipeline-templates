@@ -41,5 +41,8 @@ EOF
 
 EXPOSE 3001
 
-USER 101
+# The IronBank nginx image's nginx user is uid 997, which owns /var/cache/nginx
+# (the pid file) and /var/log/nginx. Upstream nginx's 101 cannot write either,
+# so nginx exits at start-up.
+USER 997
 CMD ["nginx", "-g", "daemon off;"]

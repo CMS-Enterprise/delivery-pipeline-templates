@@ -39,7 +39,7 @@ def gitopsConfig = [
 
 def appTargets = [
     nextjs:    [port: 3000, health: '/',       uid: 1000],
-    vue:       [port: 3001, health: '/',       uid: 101],
+    vue:       [port: 3001, health: '/',       uid: 997],
     sveltekit: [port: 3002, health: '/',       uid: 1000],
     django:    [port: 3003, health: '/health', uid: 1001],
     maven:     [port: 3004, health: '/health', uid: 1000],
