@@ -3,6 +3,8 @@ package handlers_test
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -75,5 +77,68 @@ func TestHealth(t *testing.T) {
 	code, body := get(t, handlers.Health, "/health")
 	if code != http.StatusOK || !strings.Contains(body, `"status":"ok"`) {
 		t.Errorf("GET /health: %d %q", code, body)
+	}
+}
+
+func TestOtherPathsAreNotFound(t *testing.T) {
+	t.Parallel()
+	h := newHandler(t)
+	cases := []struct {
+		name    string
+		handler http.HandlerFunc
+		path    string
+	}{
+		{"about", h.About, "/about/extra"},
+		{"health", handlers.Health, "/healthz"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if code, _ := get(t, c.handler, c.path); code != http.StatusNotFound {
+				t.Errorf("GET %s: status %d, want 404", c.path, code)
+			}
+		})
+	}
+}
+
+// NewTemplateHandler reads ./templates, which the handlers package directory
+// does not have, so it reports the parse error rather than a nil handler.
+func TestNewTemplateHandlerReportsMissingTemplates(t *testing.T) {
+	t.Parallel()
+	if h, err := handlers.NewTemplateHandler(); err == nil {
+		t.Errorf("NewTemplateHandler in handlers/: got %v, want an error", h)
+	}
+}
+
+func TestMissingPageIsAnError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir, "layout.html", `{{define "layout"}}{{template "content" .}}{{end}}`)
+	writeFile(t, dir, "home.html", `{{define "content"}}home{{end}}`)
+	if _, err := handlers.NewTemplateHandlerFromDir(dir); err == nil {
+		t.Error("NewTemplateHandlerFromDir without about.html: want an error")
+	}
+}
+
+// A page that fails to execute is a 500, not a partial 200.
+func TestRenderFailureIsServerError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir, "layout.html", `{{define "layout"}}{{template "content" .}}{{end}}`)
+	writeFile(t, dir, "home.html", `{{define "content"}}home{{end}}`)
+	writeFile(t, dir, "about.html", `{{template "undefined" .}}`)
+	h, err := handlers.NewTemplateHandlerFromDir(dir)
+	if err != nil {
+		t.Fatalf("NewTemplateHandlerFromDir: %v", err)
+	}
+	if code, _ := get(t, h.About, "/about"); code != http.StatusInternalServerError {
+		t.Errorf("GET /about with a broken page: status %d, want 500", code)
+	}
+}
+
+func writeFile(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatalf("write %s: %v", name, err)
 	}
 }

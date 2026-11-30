@@ -55,7 +55,9 @@ def snykConfig = [
 def sonarqubeConfig = [
     project_key: 'misp-doom-delivery-pipeline',
     quality_gate_wait : 'true',
-    source_path : 'demos/'
+    source_path : 'demos/',
+    test_inclusions: ['**/*_test.go', '**/*.spec.ts', '**/*.spec.tsx', '**/test_*.py',
+                      '**/src/test/**', '**/src/testing/**', '**/e2e/**'].join(',')
 ]
 
 def dev_base_url = env.DEV_BASE_URL ?: 'https://dev.delivery-demos.example.com'
