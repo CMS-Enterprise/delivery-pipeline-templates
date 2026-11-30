@@ -9,21 +9,26 @@ import (
 
 const contentType = "Content-Type"
 
-// pages are the templates that each define "content" for layout.html.
-var pages = []string{"home.html", "about.html"}
-
+// TemplateHandler serves the site's HTML pages.
 type TemplateHandler struct {
 	// One set per page. Every page defines "content", and in a single shared
 	// set the last definition parsed wins, so each page would render it.
 	pages map[string]*template.Template
 }
 
-// NewTemplateHandler parses each page together with the shared layout.
+// NewTemplateHandler parses the templates under ./templates.
 func NewTemplateHandler() (*TemplateHandler, error) {
-	layout := filepath.Join("templates", "layout.html")
+	return NewTemplateHandlerFromDir("templates")
+}
+
+// NewTemplateHandlerFromDir parses each page in dir together with the shared
+// layout.
+func NewTemplateHandlerFromDir(dir string) (*TemplateHandler, error) {
+	layout := filepath.Join(dir, "layout.html")
+	pages := []string{"home.html", "about.html"}
 	parsed := make(map[string]*template.Template, len(pages))
 	for _, page := range pages {
-		tmpl, err := template.ParseFiles(layout, filepath.Join("templates", page))
+		tmpl, err := template.ParseFiles(layout, filepath.Join(dir, page))
 		if err != nil {
 			return nil, err
 		}

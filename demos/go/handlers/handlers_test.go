@@ -1,23 +1,24 @@
-package handlers
+package handlers_test
 
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
+
+	"jason.castonguay/handlers"
 )
 
-// The handlers load templates from ./templates, relative to the app root.
-func newHandler(t *testing.T) *TemplateHandler {
+const (
+	homeHeading  = "<h1>The Future of Healthcare is Robotic</h1>"
+	aboutHeading = "<h1>About RoboCare Health</h1>"
+)
+
+func newHandler(t *testing.T) *handlers.TemplateHandler {
 	t.Helper()
-	t.Chdir("..")
-	if _, err := os.Stat("templates"); err != nil {
-		t.Fatalf("templates directory not found: %v", err)
-	}
-	h, err := NewTemplateHandler()
+	h, err := handlers.NewTemplateHandlerFromDir("../templates")
 	if err != nil {
-		t.Fatalf("NewTemplateHandler: %v", err)
+		t.Fatalf("NewTemplateHandlerFromDir: %v", err)
 	}
 	return h
 }
@@ -32,6 +33,7 @@ func get(t *testing.T, handler http.HandlerFunc, path string) (int, string) {
 // Each page must render its own content block, not whichever page's block
 // was parsed last.
 func TestPagesRenderTheirOwnContent(t *testing.T) {
+	t.Parallel()
 	h := newHandler(t)
 	cases := []struct {
 		name    string
@@ -40,11 +42,12 @@ func TestPagesRenderTheirOwnContent(t *testing.T) {
 		want    string
 		notWant string
 	}{
-		{"home", h.Home, "/", "<h1>The Future of Healthcare is Robotic</h1>", "<h1>About RoboCare Health</h1>"},
-		{"about", h.About, "/about", "<h1>About RoboCare Health</h1>", "<h1>The Future of Healthcare is Robotic</h1>"},
+		{"home", h.Home, "/", homeHeading, aboutHeading},
+		{"about", h.About, "/about", aboutHeading, homeHeading},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			code, body := get(t, c.handler, c.path)
 			if code != http.StatusOK {
 				t.Fatalf("GET %s: status %d", c.path, code)
@@ -60,6 +63,7 @@ func TestPagesRenderTheirOwnContent(t *testing.T) {
 }
 
 func TestUnknownPathIsNotFound(t *testing.T) {
+	t.Parallel()
 	h := newHandler(t)
 	if code, _ := get(t, h.Home, "/missing"); code != http.StatusNotFound {
 		t.Errorf("GET /missing: status %d, want 404", code)
@@ -67,7 +71,8 @@ func TestUnknownPathIsNotFound(t *testing.T) {
 }
 
 func TestHealth(t *testing.T) {
-	code, body := get(t, Health, "/health")
+	t.Parallel()
+	code, body := get(t, handlers.Health, "/health")
 	if code != http.StatusOK || !strings.Contains(body, `"status":"ok"`) {
 		t.Errorf("GET /health: %d %q", code, body)
 	}
