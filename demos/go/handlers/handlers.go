@@ -9,14 +9,36 @@ import (
 
 const contentType = "Content-Type"
 
+// pages are the templates that each define "content" for layout.html.
+var pages = []string{"home.html", "about.html"}
+
 type TemplateHandler struct {
-	templates *template.Template
+	// One set per page. Every page defines "content", and in a single shared
+	// set the last definition parsed wins, so each page would render it.
+	pages map[string]*template.Template
 }
 
-// NewTemplateHandler grabs the templates.
+// NewTemplateHandler parses each page together with the shared layout.
 func NewTemplateHandler() (*TemplateHandler, error) {
-	tmpl := template.Must(template.ParseGlob(filepath.Join("templates", "*.html")))
-	return &TemplateHandler{templates: tmpl}, nil
+	layout := filepath.Join("templates", "layout.html")
+	parsed := make(map[string]*template.Template, len(pages))
+	for _, page := range pages {
+		tmpl, err := template.ParseFiles(layout, filepath.Join("templates", page))
+		if err != nil {
+			return nil, err
+		}
+		parsed[page] = tmpl
+	}
+	return &TemplateHandler{pages: parsed}, nil
+}
+
+// render executes a page, which invokes the layout with its own content.
+func (h *TemplateHandler) render(w http.ResponseWriter, page, title string) {
+	w.Header().Set(contentType, "text/html; charset=utf-8")
+	err := h.pages[page].ExecuteTemplate(w, page, map[string]string{"PageTitle": title})
+	if err != nil {
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+	}
 }
 
 // Health reports liveness for the pipeline's smoke test.
@@ -35,11 +57,7 @@ func (h *TemplateHandler) Home(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set(contentType, "text/html; charset=utf-8")
-	err := h.templates.ExecuteTemplate(w, "home.html", map[string]string{"PageTitle": "Home"})
-	if err != nil {
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-	}
+	h.render(w, "home.html", "Home")
 }
 
 // About is for about.html .
@@ -48,9 +66,5 @@ func (h *TemplateHandler) About(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set(contentType, "text/html; charset=utf-8")
-	err := h.templates.ExecuteTemplate(w, "about.html", map[string]string{"PageTitle": "About"})
-	if err != nil {
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-	}
+	h.render(w, "about.html", "About")
 }
