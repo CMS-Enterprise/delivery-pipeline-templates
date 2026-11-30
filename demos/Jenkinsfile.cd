@@ -1,0 +1,183 @@
+@Library('delivery-pipeline-templates') _
+
+// The CD portion of demos/Jenkinsfile, from Image Tests on, run against images
+// that demos/Jenkinsfile has already built, scanned, promoted, signed and
+// attested. Nothing is built or pushed, so a change to the CD stages can be
+// tried in minutes instead of a full pipeline run.
+//
+// It needs its own Jenkins Pipeline job pointing at this file. Parameters:
+//   IMAGE_TAG          tag of the promoted images, i.e. the short commit of a
+//                      demos/Jenkinsfile run that reached Sign and Attest;
+//                      blank uses the commit checked out here
+//   SERVICES           comma-separated subset of the services below
+//   UPDATE_IMAGE_TAGS  push the tags to the gitops manifests repo; off by
+//                      default so a test run does not move dev
+//
+// The configuration below mirrors demos/Jenkinsfile; keep the two in step. The
+// stages call the same library steps (imageTests, terraformDeploy,
+// gitopsPromote), so the tests themselves cannot drift.
+
+def cosignConfig = [
+    kms_key_arn: env.COSIGN_KMS_KEY_ARN ?: 'alias/cosign',
+    public_key: 'demos/cosign.pub',
+    account_id: env.AWS_DEMO_ACCOUNT_ID,
+    role_name: env.AWS_DEMO_ROLE_NAME ?: 'delivery-demos-terraform',
+]
+
+def jfrogConfig = [
+    registry: 'artifactory.cloud.cms.gov',
+    prod_repo: 'itopsplatf-prod',
+    credential: 'jfrog-credentials'
+]
+
+def gitopsConfig = [
+    manifest_repo: 'https://github.com/CMS-Enterprise/delivery-pipeline-manifests.git',
+    manifest_branch: 'main',
+    manifest_path_dev: 'overlays/dev',
+    git_credential: 'github-org-token'
+]
+
+def appTargets = [
+    nextjs:    [port: 3000, health: '/',       uid: 1000],
+    vue:       [port: 3001, health: '/',       uid: 101],
+    sveltekit: [port: 3002, health: '/',       uid: 1000],
+    django:    [port: 3003, health: '/health', uid: 1001],
+    maven:     [port: 3004, health: '/health', uid: 1000],
+    go:        [port: 3005, health: '/health', uid: 1000],
+    gradle:    [port: 3006, health: '/health', uid: 1000],
+]
+
+def imageTestConfig = [
+    image_pull_secret: env.IMAGE_PULL_SECRET ?: 'jfrog-pull',
+]
+
+def awsConfig = [
+    account_ids: [dev: env.AWS_DEMO_ACCOUNT_ID],
+    role_name: env.AWS_DEMO_ROLE_NAME ?: 'delivery-demos-terraform',
+    credential: env.AWS_DEMO_CREDENTIAL_ID ?: '',
+]
+
+def terraformConfig = awsConfig + [
+    terraform_dir: 'demos/terraform/environments/dev',
+    provider_mirror: env.TF_PROVIDER_MIRROR ?: '',
+]
+
+def notifyConfig = [
+    slack_channel: '#misp-doom-alerts',
+]
+
+def verifiedImages = [:]    // service -> promoted image reference
+
+pipeline {
+    agent none
+
+    options {
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+        timeout(time: 45, unit: 'MINUTES')
+        skipDefaultCheckout true
+    }
+
+    parameters {
+        string(name: 'IMAGE_TAG', defaultValue: '',
+               description: 'Tag of the promoted images (short commit of a demos/Jenkinsfile run). Blank: the commit checked out.')
+        string(name: 'SERVICES', defaultValue: 'nextjs,vue,sveltekit,django,go,maven,gradle',
+               description: 'Comma-separated services to test')
+        booleanParam(name: 'UPDATE_IMAGE_TAGS', defaultValue: false,
+                     description: 'Push the image tags to the gitops manifests repo (moves dev)')
+    }
+
+    stages {
+        // ─── Fetch Source ───
+        // Tests, JMeter plans and terraform come from the checkout; the images
+        // come from the prod repo.
+        stage('Fetch Source') {
+            agent {
+                kubernetes {
+                    yamlFile 'resources/pods/jenkins.yaml'
+                }
+            }
+            steps {
+                script {
+                    def scmVars = checkout scmGit(
+                        branches: [[name: '*/playground/a-new-attempt']],
+                        extensions: [cleanBeforeCheckout()],
+                        userRemoteConfigs: [[url: 'https://github.com/CMS-Enterprise/delivery-pipeline-templates.git']]
+                    )
+                    env.GIT_SHORT_HASH = scmVars.GIT_COMMIT.take(7)
+
+                    def tag = params.IMAGE_TAG?.trim() ?: env.GIT_SHORT_HASH
+                    if (!(tag ==~ /[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}/)) {
+                        error("IMAGE_TAG '${tag}' is not a valid image tag")
+                    }
+                    def requested = params.SERVICES.split(',').collect { it.trim() }.findAll { it }
+                    def unknown = requested - appTargets.keySet()
+                    if (unknown) {
+                        error("Unknown services: ${unknown.join(', ')}")
+                    }
+                    requested.each { name ->
+                        verifiedImages[name] = "${jfrogConfig.registry}/${jfrogConfig.prod_repo}/${name}:${tag}"
+                    }
+                    echo "Testing ${verifiedImages.size()} image(s) at tag ${tag}"
+                }
+                stash name: 'workspace', includes: '**', useDefaultExcludes: false
+            }
+        }
+
+        // ─── Image Tests ───
+        stage('Image Tests') {
+            steps {
+                script {
+                    imageTests(
+                        images: verifiedImages,
+                        app_targets: appTargets,
+                        cosign: cosignConfig,
+                        registry: jfrogConfig.registry,
+                        credential: jfrogConfig.credential,
+                        image_pull_secret: imageTestConfig.image_pull_secret
+                    )
+                }
+            }
+        }
+
+        // ─── Terraform Plan (dev) ───
+        stage('Terraform Plan (dev)') {
+            when { expression { env.AWS_DEMO_ACCOUNT_ID } }
+            steps {
+                script {
+                    awsAssumeRole(terraformConfig, 'dev')
+                    terraformDeploy(terraformConfig + [
+                        auto_approve: false,
+                        unstash: 'workspace',
+                        stage: 'Terraform: plan dev'
+                    ], 'dev')
+                }
+            }
+        }
+
+        // ─── Update Image Tags (GitOps) ───
+        stage('Update Image Tags') {
+            when { expression { params.UPDATE_IMAGE_TAGS } }
+            steps {
+                script {
+                    gitopsPromote(gitopsConfig + [
+                        environment_path: gitopsConfig.manifest_path_dev,
+                        image_overrides: verifiedImages
+                    ], 'dev')
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script {
+                try {
+                    slackSend(channel: notifyConfig.slack_channel,
+                              message: "CD build #${env.BUILD_NUMBER} ${currentBuild.currentResult}")
+                } catch (err) {
+                    echo "Slack notification skipped: ${err.message}"
+                }
+            }
+        }
+    }
+}
