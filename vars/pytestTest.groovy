@@ -31,6 +31,10 @@ def call(Map config = [:]) {
                     // NoSuchMethodError and fails the stage after the tests pass.
                     archiveArtifacts allowEmptyArchive: true,
                         artifacts: "${working_dir}/coverage.xml,${working_dir}/htmlcov/**"
+                    if (config.coverage_stash) {
+                        // Handed to sonarqubeScan (sonar.python.coverage.reportPaths).
+                        stash name: config.coverage_stash, includes: "${working_dir}/coverage.xml", allowEmpty: true
+                    }
                 }
             }
         }

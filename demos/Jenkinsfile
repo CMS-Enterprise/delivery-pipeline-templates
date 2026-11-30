@@ -152,16 +152,21 @@ def tomcatExceptions = [
 ]
 
 // `stash` is the artifact each service hands to the next stage. Django has no
-// build step yet, so it carries the raw checkout forward instead.
+// build step yet, so it carries the raw checkout forward instead. `coverage`
+// names the report its tests write and the SonarQube property that reads it;
+// vue, sveltekit, maven and gradle produce no coverage report yet.
 def services = [
-    [name: 'nextjs',    stash: 'nextjs-build'],
+    [name: 'nextjs',    stash: 'nextjs-build',
+     coverage: [path: 'demos/nextjs/coverage/lcov.info', property: 'sonar.javascript.lcov.reportPaths']],
     [name: 'vue',       stash: 'vue-build'],
     [name: 'sveltekit', stash: 'sveltekit-build'],
     // Squashed: the IronBank Python base layer carries pip, setuptools and
     // pip's vendored msgpack and urllib3, which the Dockerfile deletes but Xray
     // still reports (with HIGH CVEs) from the lower layer.
-    [name: 'django',    stash: 'workspace', squash: true],
-    [name: 'go',        stash: 'go-build'],
+    [name: 'django',    stash: 'workspace', squash: true,
+     coverage: [path: 'demos/django/coverage.xml', property: 'sonar.python.coverage.reportPaths']],
+    [name: 'go',        stash: 'go-build',
+     coverage: [path: 'demos/go/coverage.out', property: 'sonar.go.coverage.reportPaths']],
     [name: 'maven',     stash: 'maven-build',  grype_ignore: tomcatExceptions],
     [name: 'gradle',    stash: 'gradle-build', grype_ignore: tomcatExceptions],
 ]
@@ -234,7 +239,8 @@ def testService(svc) {
     switch (svc.name) {
         case 'nextjs':
             // Type checking already ran in `next build`; this exercises jestTest.
-            jestTest(stage: "Test: NextJS", working_dir: "demos/${svc.name}", unstash: "nextjs-build")
+            jestTest(stage: "Test: NextJS", working_dir: "demos/${svc.name}", unstash: "nextjs-build",
+                     coverage_stash: "coverage-${svc.name}")
             break
         case 'vue':
             testNpm(stage: "Test: Vue", working_dir: "demos/${svc.name}", unstash: "vue-build", stash: "vue-build")
@@ -246,11 +252,12 @@ def testService(svc) {
             // source_path overrides the step's `src/` default; this app's code
             // lives in mysite/ and pages/, so the default measures nothing.
             pytestTest(stage: "Test: Django", working_dir: "demos/${svc.name}", unstash: svc.stash,
-                       test_path: 'tests/', source_path: 'pages', requirements_file: 'requirements-dev.txt')
+                       test_path: 'tests/', source_path: 'pages', requirements_file: 'requirements-dev.txt',
+                       coverage_stash: "coverage-${svc.name}")
             break
         case 'go':
             testGo(stage: "Test: Go", working_dir: "demos/${svc.name}", unstash: svc.stash,
-                   s3_cache_bucket: env.S3_BUILD_CACHE_BUCKET)
+                   s3_cache_bucket: env.S3_BUILD_CACHE_BUCKET, coverage_stash: "coverage-${svc.name}")
             break
         case 'maven':
             unitTestMaven(stage: "Test: Maven", working_dir: "demos/${svc.name}", unstash: "maven-build",
@@ -359,11 +366,9 @@ pipeline {
         stage('Source Scans') {
             steps {
                 script {
+                    // SonarQube runs after Test, in Code Quality Scan, so it can
+                    // read the coverage reports the tests write.
                     parallel(
-
-                        'Code Quality Scan': {
-                            sonarqubeScan(sonarqubeConfig)
-                        },
                         /*  Need Snyk API Token as a credential
                         'Code Security Scan': {
                             snykCodeScan(snykConfig)
@@ -438,6 +443,27 @@ pipeline {
                         ["Test: ${svc.name}": { testService(svc) }]
                     }
                     parallel branches
+                }
+            }
+        }
+
+        // ─── Code Quality Scan ───
+        // After Test so the coverage reports exist, and before Build and Publish
+        // Images, so the quality gate still runs before anything is published.
+        // Runs on documentation-only commits too, without coverage.
+        stage('Code Quality Scan') {
+            steps {
+                script {
+                    def covered = selected.findAll { it.coverage }
+                    def reports = [:]
+                    covered.each { svc ->
+                        def key = svc.coverage.property
+                        reports[key] = reports[key] ? "${reports[key]},${svc.coverage.path}" : svc.coverage.path
+                    }
+                    sonarqubeScan(sonarqubeConfig + [
+                        coverage_stashes: covered.collect { "coverage-${it.name}" },
+                        sonar_properties: reports
+                    ])
                 }
             }
         }

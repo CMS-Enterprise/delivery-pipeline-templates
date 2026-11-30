@@ -69,9 +69,9 @@ the tables below record what it has exercised. Draft as of demo build 288
 | `buildMaven` | Maven build | Build: maven |
 | `buildGradle` | Gradle build | Build: gradle |
 | `testNpm` | npm type check + test | Test: vue, sveltekit |
-| `jestTest` | Jest with junit/coverage | Test: nextjs |
-| `pytestTest` | pytest with coverage | Test: django |
-| `testGo` | go test | Test: go |
+| `jestTest` | Jest with junit/coverage; `coverage_stash` hands `lcov.info` to SonarQube | Test: nextjs |
+| `pytestTest` | pytest with coverage; `coverage_stash` hands `coverage.xml` to SonarQube | Test: django |
+| `testGo` | go test with a coverage profile; `coverage_stash` hands `coverage.out` to SonarQube | Test: go |
 | `unitTestMaven` | Maven unit tests | Test: maven |
 | `unitTestGradle` | Gradle unit tests | Test: gradle |
 | `cucumberTest` | Cucumber scenarios via Gradle | Test: gradle |
@@ -93,7 +93,7 @@ the tables below record what it has exercised. Draft as of demo build 288
 | `jmeterTest` | JMeter load/smoke plans | Image pull secret (above) | Image Tests; Dev Verification (commented) |
 | `gitopsPromote` | Update image tags in the GitOps manifest repo | `github-org-token`; `overlays/dev` in the manifests repo | Update Image Tags, only when the PR description has a `/update-image-tags` line |
 | `prDescriptionFlag` | True when the build's pull request description has a given flag line | `github-org-token` | Fetch Source (decides Update Image Tags) |
-| `sonarqubeScan` | SonarQube analysis | SonarQube token credential and project key | Source Scans |
+| `sonarqubeScan` | SonarQube analysis; `coverage_stashes` and `sonar_properties` feed it coverage reports | SonarQube token credential and project key | Code Quality Scan (after Test) |
 | `snykCodeScan` | Snyk Code SAST scan | `snyk-api-token` | Source Scans (commented) |
 | `snykDependencyScan` | Snyk Open Source SCA scan | `snyk-api-token` | Not yet wired |
 | `snykContainerScan` | Snyk container scan + SBOM | `snyk-api-token` | Image Scans (commented) |
