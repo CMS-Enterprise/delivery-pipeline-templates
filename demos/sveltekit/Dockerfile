@@ -30,7 +30,9 @@ RUN echo "OS packages as of ${OS_PATCH_DATE:-unset}" && \
 USER 1000
 
 WORKDIR /home/node/app
-ENV NODE_ENV=production
+# adapter-node listens on $PORT, default 3000; EXPOSE alone does not set it.
+ENV NODE_ENV=production \
+    PORT=3002
 
 COPY --chown=node:node package*.json .npmrc ./
 RUN npm ci --omit=dev --ignore-scripts
