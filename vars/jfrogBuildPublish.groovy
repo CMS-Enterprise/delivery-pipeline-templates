@@ -16,8 +16,14 @@ def call(Map config = [:]) {
     def full_image = "${registry}/${repo}/${image_name}:${tag}"
     def project_flag = config.project ? "--project=${config.project}" : ''
     def sign = config.containsKey('sign') ? config.sign : true
-    def cache_from = config.cache_from ?: null
-    def cache_to = config.cache_to ?: null
+    // squash: build the image as a single layer (podman --squash-all). Files a
+    // Dockerfile deletes are then absent from the image, rather than present
+    // in a lower layer that layer-by-layer scanners such as Xray still report.
+    // The image no longer shares base layers, and layer caching does not
+    // apply, so cache_from/cache_to are ignored.
+    def squash = config.squash ?: false
+    def cache_from = squash ? null : (config.cache_from ?: null)
+    def cache_to = squash ? null : (config.cache_to ?: null)
     // Reproducible builds: the commit time, not "now", becomes the image's
     // created time and clamps file timestamps in the new layers. podman also
     // passes it to the build as the SOURCE_DATE_EPOCH build arg.
@@ -55,7 +61,7 @@ def call(Map config = [:]) {
                                 --username=\$JFROG_USER \
                                 --password=\$JFROG_ACCESS_TOKEN
 
-                            podman build${repro_flags} \
+                            podman build${repro_flags}${squash ? ' --squash-all' : ''} \
                                 --build-arg OS_PATCH_DATE=${os_patch_date} \
                                 -f ${containerfile} \
                                 -t ${full_image}${cache_flags} \

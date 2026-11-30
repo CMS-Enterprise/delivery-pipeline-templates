@@ -157,7 +157,10 @@ def services = [
     [name: 'nextjs',    stash: 'nextjs-build'],
     [name: 'vue',       stash: 'vue-build'],
     [name: 'sveltekit', stash: 'sveltekit-build'],
-    [name: 'django',    stash: 'workspace'],
+    // Squashed: the IronBank Python base layer carries pip, setuptools and
+    // pip's vendored msgpack and urllib3, which the Dockerfile deletes but Xray
+    // still reports (with HIGH CVEs) from the lower layer.
+    [name: 'django',    stash: 'workspace', squash: true],
     [name: 'go',        stash: 'go-build'],
     [name: 'maven',     stash: 'maven-build',  grype_ignore: tomcatExceptions],
     [name: 'gradle',    stash: 'gradle-build', grype_ignore: tomcatExceptions],
@@ -471,6 +474,7 @@ pipeline {
                                 unstash: svc.stash,
                                 cache_from: cache_repo,
                                 cache_to: cache_repo,
+                                squash: svc.squash ?: false,
                                 // Signed after promotion, in Sign and Attest.
                                 sign: false,
                                 stage: "Build & Publish: ${svc.name}"
