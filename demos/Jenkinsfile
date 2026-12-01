@@ -423,6 +423,7 @@ pipeline {
                             verifyAttestation(ironbankTrust + [
                                 images: with_sbom,
                                 output_name: 'sbom-ironbank',
+                                cosign_pod_yaml: readTrusted('resources/pods/cosign-sbom.yaml'),
                                 fail_on_vulnerability: false,
                                 stage: 'Verify SBOMs: IronBank images'
                             ])

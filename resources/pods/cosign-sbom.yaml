@@ -1,0 +1,43 @@
+# cosign for verifyAttestation over many images (Verify Images). cosign
+# verify-attestation loads every attestation on an image into memory; IronBank
+# attaches VAT, hardening, SPDX, syft and CycloneDX statements, up to ~60 MiB
+# per image, which OOM-killed the 256Mi cosign.yaml container (build 335). The
+# kept statements and SBOMs for ~30 images need the larger disk too.
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    jenkins-agent: "true"
+spec:
+  serviceAccountName: jenkins-role
+  nodeSelector:
+    node-pool: agent
+  terminationGracePeriodSeconds: 30
+  securityContext:
+    runAsUser: 1000
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  restartPolicy: Never
+  containers:
+    # Same image as cosign.yaml: cosign v2 plus skopeo and jq.
+    - name: cosign
+      image: artifactory.cloud.cms.gov/gi-gantuar-ironbank/ironbank/ironbank-pipelines/pipeline-runner-alpine@sha256:bf304d0b240cf76cf59f29a932c0d89dbf3fcf88911b8e700fe1c3b0e8a4b16e
+      command: ["cat"]
+      tty: true
+      env:
+        - name: HOME
+          value: "/home/jenkins/agent"
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: "1"
+          memory: "2Gi"
+          ephemeral-storage: "3Gi"
+        limits:
+          cpu: "1"
+          memory: "2Gi"
+          ephemeral-storage: "3Gi"
