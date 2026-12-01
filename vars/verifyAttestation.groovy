@@ -169,31 +169,41 @@ def call(Map config = [:]) {
                     container('trivy') {
                         // The vulnerability DB is pulled through Artifactory.
                         registryAuth(config) {
+                            // Every call is guarded, so one SBOM trivy cannot read
+                            // (e.g. rpm and deb packages together) does not stop
+                            // the others being scanned. Report-only, a non-zero
+                            // exit can only be a tool error; it is listed in
+                            // trivy-errors.txt and the build marked unstable.
                             sh """
                                 failed=''
-                                skip_update=''
+                                : > trivy-errors.txt
                                 for name in ${names}; do
                                     echo "── trivy: \$name"
-                                    trivy sbom "\$name.cdx.json" \
-                                        --db-repository ${db_repo} \$skip_update \
-                                        --severity ${severity} \
-                                        ${ignore_unfixed ? '--ignore-unfixed' : ''} \
-                                        --exit-code 0 \
-                                        --format table
-                                    skip_update='--skip-db-update'
-                                    trivy sbom "\$name.cdx.json" \
-                                        --db-repository ${db_repo} --skip-db-update \
-                                        --severity ${severity} \
-                                        ${ignore_unfixed ? '--ignore-unfixed' : ''} \
-                                        --exit-code ${report_only ? '0' : '1'} \
-                                        --format json \
-                                        --output "\$name-trivy.json" || failed="\$failed \$name"
+                                    if trivy sbom "\$name.cdx.json" \
+                                            --db-repository ${db_repo} \
+                                            --severity ${severity} \
+                                            ${ignore_unfixed ? '--ignore-unfixed' : ''} \
+                                            --exit-code ${report_only ? '0' : '1'} \
+                                            --format json \
+                                            --output "\$name-trivy.json"; then
+                                        trivy convert --format table "\$name-trivy.json" || true
+                                    elif [ -s "\$name-trivy.json" ]; then
+                                        trivy convert --format table "\$name-trivy.json" || true
+                                        failed="\$failed \$name"
+                                    else
+                                        echo "\$name" >> trivy-errors.txt
+                                        failed="\$failed \$name"
+                                    fi
                                 done
-                                if [ -n "\$failed" ]; then
-                                    echo "trivy: ${severity} vulnerabilities in:\$failed"
+                                if [ -n "\$failed" ] && [ "${report_only}" != "true" ]; then
+                                    echo "trivy: ${severity} vulnerabilities or scan errors in:\$failed"
                                     exit 1
                                 fi
                             """
+                            def errors = readFile('trivy-errors.txt').trim()
+                            if (errors) {
+                                unstable("trivy could not scan the SBOM of: ${errors.tokenize('\n').join(', ')}")
+                            }
                         }
                     }
                 } catch (err) {
@@ -208,21 +218,30 @@ def call(Map config = [:]) {
                 unstash stash_name
                 try {
                     container('grype') {
+                        // As for trivy: report-only, a non-zero exit is a tool error.
                         sh """
                             failed=''
+                            : > grype-errors.txt
                             for name in ${names}; do
                                 echo "── grype: \$name"
-                                grype "sbom:\$name.cdx.json" \
-                                    ${ignore_unfixed ? '--only-fixed' : ''} \
-                                    -o table \
-                                    -o "json=\$name-grype.json" \
-                                    ${report_only ? '' : "--fail-on ${grype_fail_on}"} || failed="\$failed \$name"
+                                if ! grype "sbom:\$name.cdx.json" \
+                                        ${ignore_unfixed ? '--only-fixed' : ''} \
+                                        -o table \
+                                        -o "json=\$name-grype.json" \
+                                        ${report_only ? '' : "--fail-on ${grype_fail_on}"}; then
+                                    failed="\$failed \$name"
+                                    [ -s "\$name-grype.json" ] || echo "\$name" >> grype-errors.txt
+                                fi
                             done
-                            if [ -n "\$failed" ]; then
-                                echo "grype: vulnerabilities at or above ${grype_fail_on} in:\$failed"
+                            if [ -n "\$failed" ] && [ "${report_only}" != "true" ]; then
+                                echo "grype: vulnerabilities at or above ${grype_fail_on}, or scan errors, in:\$failed"
                                 exit 1
                             fi
                         """
+                        def errors = readFile('grype-errors.txt').trim()
+                        if (errors) {
+                            unstable("grype could not scan the SBOM of: ${errors.tokenize('\n').join(', ')}")
+                        }
                     }
                 } catch (err) {
                     scan_error = scan_error ?: err
