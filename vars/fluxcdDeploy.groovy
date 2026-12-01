@@ -3,7 +3,7 @@ def call(Map config = [:], String environment) {
     def namespace = config.namespace ?: 'flux-system'
     def timeout = config.timeout ?: '5m'
 
-    stage("FluxCD Deploy (${environment})") {
+    stage(config.stage ?: "FluxCD Deploy (${environment})") {
         podTemplate(yaml: config.pod_yaml ?: readTrusted('resources/pods/flux.yaml')) {
             node(POD_LABEL) {
                 container('flux') {

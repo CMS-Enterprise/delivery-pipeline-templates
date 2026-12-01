@@ -84,7 +84,7 @@ pipeline {
           - name: squid-log
             mountPath: /var/log/squid
         - name: setup
-          image: artifactory.cloud.cms.gov/gi-gantuar-ironbank/ironbank/opensource/alpinelinux/alpine@sha256:74b99970cdf759cf2dab93d40a369e2911eecf176fff14dea1257ec90f3de8f8
+          image: artifactory.cloud.cms.gov/gi-gantuar-ironbank/ironbank/opensource/alpinelinux/alpine@sha256:75519ce5f870c48bbbf7eba66d428398f3eb3a9d52feb564507d5948db868c1e
           imagePullPolicy: Always
           command: ['tail', '-f', '/dev/null']
         - name: podman

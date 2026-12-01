@@ -15,7 +15,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
   -ldflags='-buildid=' -o go-site .
 
-FROM artifactory.cloud.cms.gov/gi-gantuar-ironbank/ironbank/opensource/alpinelinux/alpine@sha256:74b99970cdf759cf2dab93d40a369e2911eecf176fff14dea1257ec90f3de8f8
+FROM artifactory.cloud.cms.gov/gi-gantuar-ironbank/ironbank/opensource/alpinelinux/alpine@sha256:75519ce5f870c48bbbf7eba66d428398f3eb3a9d52feb564507d5948db868c1e
 USER 0
 # OS_PATCH_DATE changes daily (jfrogBuildPublish sets it), so a layer cache
 # never serves an OS upgrade older than a day.

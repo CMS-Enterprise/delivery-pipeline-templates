@@ -179,8 +179,9 @@ Numbers are structural counts, not measurements.
   artifact-producing stage.
 - `base_images` defaults to empty. Ironbank base images are signed by
   `registry1.dso.mil`, not the build's KMS key, so they need
-  certificate-identity verification rather than the key-based check
-  `cosignVerify` performs. See the TODO at `demos/Jenkinsfile`.
+  certificate-identity verification. `cosignVerify` has a certificate mode for
+  that (`certificate_chain`, `certificate_identity`); `demos/Jenkinsfile`'s
+  Verify Images stage uses it with `ironbank-signing-certificate-chain.pem`.
 - Dependency caching (npm, pip, gradle) and the ClamAV signature database are
   still re-fetched per run. Persisting them needs a PVC or pre-baked images while
   staying inside the JFrog-only download rule.

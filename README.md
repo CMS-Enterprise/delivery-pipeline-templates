@@ -63,7 +63,7 @@ the tables below record what it has exercised. Draft as of demo build 288
 | `auditNpm` | npm audit gate | Source Scans |
 | `opaPolicyScan` | Conftest/OPA policy check of pod templates | Source Scans |
 | `trivyIacScan` | Trivy misconfiguration scan | Source Scans |
-| `tflintLint` | TFLint on Terraform code | Source Scans (`demos/terraform`) |
+| `tflintLint` | TFLint on Terraform code | Source Scans (`demos/eks-fargate/terraform`) |
 | `buildNpm` | npm ci + build in ephemeral pod | Build: nextjs, vue, sveltekit |
 | `buildGo` | Go build | Build: go |
 | `buildMaven` | Maven build | Build: maven |
@@ -88,30 +88,31 @@ the tables below record what it has exercised. Draft as of demo build 288
 | ---- | ----------- | ----- | ---------------- |
 | `appSidecarPod` | Run the built image as a sidecar in a test pod | dockerconfigjson Secret for `itopsplatf-prod` in the agent namespace, synced by `imagePullSecret` | Image Tests |
 | `imagePullSecret` | Sync a dockerconfigjson Secret from a Jenkins credential | `jfrog-credentials`; agent service account may get/create/patch Secrets in its namespace | Image Tests |
-| `smokeTest` | HTTP health check with retries | Image pull secret (above); dev deploy for the dev run | Image Tests; Dev Verification (commented) |
-| `playwrightTest` | Playwright browser tests | Image pull secret (above) | Image Tests; Dev Verification (commented) |
-| `jmeterTest` | JMeter load/smoke plans | Image pull secret (above) | Image Tests; Dev Verification (commented) |
-| `gitopsPromote` | Update image tags in the GitOps manifest repo | `github-org-token`; `overlays/dev` in the manifests repo | Update Image Tags, only when the PR description has a `/update-image-tags` line |
-| `prDescriptionFlag` | True when the build's pull request description has a given flag line | `github-org-token` | Fetch Source (decides Update Image Tags) |
+| `smokeTest` | HTTP health check with retries | Image pull secret (above); dev deploy for the dev run | Image Tests; Dev Verification (after Deploy to Dev) |
+| `playwrightTest` | Playwright browser tests | Image pull secret (above) | Image Tests; Dev Verification (after Deploy to Dev) |
+| `jmeterTest` | JMeter load/smoke plans | Image pull secret (above) | Image Tests; Dev Verification (after Deploy to Dev) |
+| `gitopsPromote` | Update image tags in the GitOps manifest repo; returns the commit pushed | `github-org-token`; `overlays/dev` in the manifests repo | Deploy to Dev, only when the PR description has a `/update-image-tags` line |
+| `gitopsRevert` | Revert a `gitopsPromote` commit (gitops rollback) | `github-org-token` | Deploy to Dev, when Flux does not report the rollout healthy |
+| `prDescriptionFlag` | True when the build's pull request description has a given flag line | `github-org-token` | Fetch Source (decides Deploy to Dev) |
 | `sonarqubeScan` | SonarQube analysis; `coverage_stashes` and `sonar_properties` feed it coverage reports | SonarQube token credential and project key | Code Quality Scan (after Test) |
 | `snykCodeScan` | Snyk Code SAST scan | `snyk-api-token` | Source Scans (commented) |
 | `snykDependencyScan` | Snyk Open Source SCA scan | `snyk-api-token` | Not yet wired |
 | `snykContainerScan` | Snyk container scan + SBOM | `snyk-api-token` | Image Scans (commented) |
 | `cosignSign` | Sign image with cosign + AWS KMS | KMS key (demo: `alias/cosign`, override with `COSIGN_KMS_KEY_ARN`); `kms:Sign` for the assumed role; `jfrog-credentials` | Sign and Attest (after promotion) |
 | `cosignAttest` | Attach SBOM attestation | Same as `cosignSign` | Sign and Attest (after promotion) |
-| `cosignVerify` | Verify image signature | `public_key` (demo: `demos/cosign.pub`) or the KMS key; `jfrog-credentials` | Image Tests |
-| `verifyAttestation` | Verify the SBOM attestation with cosign and scan the attested SBOM with trivy | Same key as `cosignVerify`; `jfrog-credentials` | Image Tests |
+| `cosignVerify` | Verify the signatures of one image or a list. Key mode, or certificate mode (a CA chain plus the expected identity) | `public_key` (demo: `demos/cosign.pub`) or the KMS key; or `certificate_chain` (IronBank: `ironbank-signing-certificate-chain.pem`); `jfrog-credentials` | Verify Images (every pinned IronBank image, certificate mode); Image Tests |
+| `verifyAttestation` | Verify the SBOM attestation (on the per-platform digest of an index) and scan the attested SBOM with trivy and grype | Same trust settings as `cosignVerify`; `jfrog-credentials` | Verify Images (IronBank SBOMs, report-only); Image Tests |
 | `imageTests` | Per-service signature and attestation checks, then smoke, Playwright and JMeter against the image as a sidecar | `jfrog-credentials`; image pull Secret | Image Tests (`demos/Jenkinsfile`, `demos/Jenkinsfile.cd`) |
 | `awsAssumeRole` | AWS STS AssumeRole | `AWS_DEMO_ACCOUNT_ID` (optionally `AWS_DEMO_ROLE_NAME`, `AWS_DEMO_CREDENTIAL_ID`; the pod identity when no credential) | Build (cache, cosign), Terraform Plan (dev) |
-| `terraformDeploy` | Terraform init/plan/apply from the pinned IronBank image | Same as `awsAssumeRole` | Terraform Plan (dev), plan only |
+| `terraformDeploy` | Terraform init/plan/apply from the pinned IronBank image; `artifactory_state` keeps state in an Artifactory backend repo, with the token imported as `TF_TOKEN_<host>` | Same as `awsAssumeRole`; `jfrog-credentials` and `TF_STATE_REPO` for Artifactory state | Terraform Plan (dev), plan only |
 | `s3CacheSync` | Restore/save build caches in S3 | `S3_BUILD_CACHE_BUCKET`; the `AWS_DEMO_ACCOUNT_ID` role, assumed at the start of Build | Build and Test steps, skipped when the bucket is unset; best effort |
 | `slackNotify` | Slack webhook notification | `slack-webhook-url` | post, best effort |
 | `jiraUpdate` | Comment on / transition a Jira issue | `jira-api-token`; issue key in `JIRA_ISSUE_KEY` or a commit message | post, best effort |
 | `serviceNowUpdate` | Create or comment on a ServiceNow record | ServiceNow token credential | Not yet wired |
-| `kustomizeDeploy` | kubectl apply of a kustomize overlay | `kubeconfig-<cluster>`, dev namespace | Deploy to Dev (commented) |
+| `kustomizeDeploy` | kubectl apply of a kustomize overlay (not gitops) | `kubeconfig-<cluster>`, dev namespace | Not used; Deploy to Dev goes through gitops |
 | `deployToK8s` | kubectl rollout to Kubernetes | `kubeconfig-<cluster>` | Not yet wired |
 | `helmDeploy` | Helm upgrade/install | `kubeconfig-<cluster>` | Not yet wired |
-| `fluxcdDeploy` | Flux reconcile | `kubeconfig-<cluster>` | Not yet wired |
+| `fluxcdDeploy` | Flux reconcile | `kubeconfig-<cluster>` | Deploy to Dev (after the gitops commit, and again after a rollback) |
 | `argocdDeploy` | Argo CD sync | `argocd-auth-token` | Not yet wired |
 | `rollbackK8s` | kubectl rollout undo | `kubeconfig-<cluster>` | Not yet wired |
 | `seleniumTest` | Selenium tests on selenium.cloud.cms.gov | A dev deploy the Selenium box can reach | Not yet wired |

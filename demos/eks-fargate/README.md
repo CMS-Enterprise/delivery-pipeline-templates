@@ -40,8 +40,7 @@ including the controllers', comes from there.
 
 Terraform does not use the Kubernetes or Helm providers. Anything inside the
 cluster goes through gitops, and the only provider is `hashicorp/aws`, under
-the same `~> 6.0` constraint as `demos/terraform`. The committed
-`.terraform.lock.hcl` is a copy of the one in `demos/terraform` (aws 6.72.0).
+a `~> 6.0` constraint. The committed `.terraform.lock.hcl` pins aws 6.72.0.
 
 ### Variables
 
@@ -70,7 +69,8 @@ the same `~> 6.0` constraint as `demos/terraform`. The committed
 
 ## Running it from the pipeline
 
-This works the same way as `demos/terraform`. Run `awsAssumeRole` first, then
+This is the dev environment that `demos/Jenkinsfile` and `demos/Jenkinsfile.cd`
+plan in their `Terraform Plan (dev)` stage. Run `awsAssumeRole` first, then
 `terraformDeploy`, which runs in the pinned IronBank `ironbank/hashicorp/terraform`
 image from `resources/pods/terraform.yaml`. That image's 1.15 satisfies
 `required_version = "~> 1.15.0"`. `terraform init -lockfile=readonly` installs
@@ -97,9 +97,13 @@ permissions. It becomes the cluster's first admin.
 Before the first plan:
 
 1. Set `vpc_id` and `private_subnet_ids` in `dev.tfvars`.
-2. Add a remote state backend. Like `demos/terraform`, this has none yet, and
-   local state in an ephemeral pod is lost after apply. Keep `auto_approve: false`
-   until a backend exists.
+2. Set `TF_STATE_REPO` on the controller to an Artifactory Terraform backend
+   repository (package type `terraformbackend`) that `jfrog-credentials` can
+   write. `terraformDeploy` then writes a `remote` backend block for it
+   (workspace `delivery-demos-eks-fargate-dev`) and imports the credential's
+   token as `TF_TOKEN_artifactory_cloud_cms_gov`. The code itself declares no
+   backend. Without `TF_STATE_REPO`, state is local to the ephemeral pod and lost
+   after apply, so keep `auto_approve: false` until it is set.
 
 Rollback for the infrastructure itself: revert the commit and re-run the
 plan/apply. Each EKS resource has an explicit `timeouts` block, so a stuck
@@ -190,7 +194,7 @@ paths come from `appTargets` in `demos/Jenkinsfile`:
   shared internal ALB (`group.name: delivery-demos`) with IP targets, HTTPS only.
   It is not path-based, because each app serves from `/` and an ALB cannot
   rewrite paths. This differs from the "`${dev_base_url}/<name>`" assumption in
-  the commented-out Dev Verification stage.
+  the Dev Verification stage.
 
 ### Timeout and rollback
 
@@ -207,24 +211,24 @@ paths come from `appTargets` in `demos/Jenkinsfile`:
   is `git revert` of the `gitopsPromote` commit in `delivery-pipeline-manifests`,
   which Flux then reconciles. `kubectl rollout undo` (`vars/rollbackK8s.groovy`)
   does not fit here, because Flux re-applies the git state on its next interval.
-  To make the correction happen without manual intervention, the pipeline
-  needs a `post { failure }` on the deploy stage that reverts that commit and
-  reconciles again. That step is **not wired yet**; it would need a change to
-  `demos/Jenkinsfile`.
+  Deploy to Dev in `demos/Jenkinsfile` does this without manual
+  intervention. When `fluxcdDeploy` fails or times out, `gitopsRevert` reverts
+  the commit `gitopsPromote` returned, and `fluxcdDeploy` reconciles again.
 
 ## How images and tags reach the cluster
 
 1. The pipeline builds each changed service into `itopsplatf-cloudpipe` (staging),
    scans it, promotes it to `itopsplatf-prod`, then cosign-signs it and verifies
    the signature (Image Tests).
-2. **Update Image Tags** runs `gitopsPromote` with `verifiedImages`. In
+2. **Deploy to Dev** runs `gitopsPromote` with `verifiedImages`. In
    `delivery-pipeline-manifests/overlays/dev` it runs
    `kustomize edit set image <service>=artifactory.cloud.cms.gov/itopsplatf-prod/<service>:<short sha>`
    for each promoted service and pushes the commit. This only works because
    each base container's `image:` is the service name (with a placeholder
    tag), and kustomize matches on the name whatever the tag.
-3. Flux picks up the commit within `interval` (or immediately on
-   `fluxcdDeploy`), applies `overlays/dev`, and waits for the rollouts.
+3. `fluxcdDeploy` has Flux reconcile now rather than at its next `interval`.
+   Flux applies `overlays/dev` and waits for the rollouts. Nothing in the
+   pipeline applies to the cluster itself.
 
 `gitopsPromote` only rewrites the services that changed, so the `newTag:
 set-by-pipeline` placeholders stay until the first run that builds all seven

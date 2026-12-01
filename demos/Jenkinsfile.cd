@@ -10,12 +10,14 @@
 //                      demos/Jenkinsfile run that reached Sign and Attest;
 //                      blank uses the commit checked out here
 //   SERVICES           comma-separated subset of the services below
-//   UPDATE_IMAGE_TAGS  push the tags to the gitops manifests repo; off by
-//                      default so a test run does not move dev
+//   UPDATE_IMAGE_TAGS  deploy to dev: push the tags to the gitops manifests
+//                      repo and have Flux reconcile, reverting on failure; off
+//                      by default so a test run does not move dev
 //
 // The configuration below mirrors demos/Jenkinsfile; keep the two in step. The
 // stages call the same library steps (imageTests, terraformDeploy,
-// gitopsPromote), so the tests themselves cannot drift.
+// gitopsPromote, fluxcdDeploy, gitopsRevert), so the tests themselves cannot
+// drift.
 
 def cosignConfig = [
     kms_key_arn: env.COSIGN_KMS_KEY_ARN ?: 'alias/cosign',
@@ -35,6 +37,13 @@ def gitopsConfig = [
     manifest_branch: 'main',
     manifest_path_dev: 'overlays/dev',
     git_credential: 'github-org-token'
+]
+
+def fluxConfig = [
+    kustomization: 'delivery-demos-dev',
+    namespace: 'flux-system',
+    timeout: '10m',
+    clusters: [dev: 'dev-cluster'],
 ]
 
 def appTargets = [
@@ -58,8 +67,13 @@ def awsConfig = [
 ]
 
 def terraformConfig = awsConfig + [
-    terraform_dir: 'demos/terraform/environments/dev',
+    terraform_dir: 'demos/eks-fargate/terraform/environments/dev',
     provider_mirror: env.TF_PROVIDER_MIRROR ?: '',
+    artifactory_state: env.TF_STATE_REPO ? [
+        repo: env.TF_STATE_REPO,
+        workspace: 'delivery-demos-eks-fargate-dev',
+        credential: 'jfrog-credentials',
+    ] : [:],
 ]
 
 def notifyConfig = [
@@ -154,15 +168,34 @@ pipeline {
             }
         }
 
-        // ─── Update Image Tags (GitOps) ───
-        stage('Update Image Tags') {
+        // ─── Deploy to Dev (GitOps) ───
+        // As in demos/Jenkinsfile: commit the tags, let Flux reconcile, revert
+        // the commit if the rollout is not healthy in time.
+        stage('Deploy to Dev') {
             when { expression { params.UPDATE_IMAGE_TAGS } }
             steps {
                 script {
-                    gitopsPromote(gitopsConfig + [
+                    def commit = gitopsPromote(gitopsConfig + [
                         environment_path: gitopsConfig.manifest_path_dev,
-                        image_overrides: verifiedImages
+                        image_overrides: verifiedImages,
+                        stage: 'GitOps: update dev image tags'
                     ], 'dev')
+                    if (!commit) {
+                        echo 'Dev already runs these images; nothing to reconcile'
+                        return
+                    }
+                    try {
+                        timeout(time: 15, unit: 'MINUTES') {
+                            fluxcdDeploy(fluxConfig + [stage: 'Flux: reconcile dev'], 'dev')
+                        }
+                    } catch (err) {
+                        echo "Dev rollout failed (${err}); rolling back ${commit}"
+                        gitopsRevert(gitopsConfig + [commit: commit, stage: 'GitOps: roll back dev'], 'dev')
+                        timeout(time: 15, unit: 'MINUTES') {
+                            fluxcdDeploy(fluxConfig + [stage: 'Flux: reconcile dev rollback'], 'dev')
+                        }
+                        throw err
+                    }
                 }
             }
         }

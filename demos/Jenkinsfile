@@ -23,6 +23,39 @@ def jfrogConfig = [
     credential: 'jfrog-credentials'
 ]
 
+// IronBank signs its images with a registry1.dso.mil certificate issued under
+// ironbank-signing-certificate-chain.pem: cosignVerify's certificate mode. Its
+// SBOMs are signed CycloneDX attestations on each per-platform digest.
+def ironbankTrust = [
+    certificate_chain: 'ironbank-signing-certificate-chain.pem',
+    certificate_identity: 'registry1.dso.mil',
+    certificate_oidc_issuer_regexp: '^$',
+    registry: jfrogConfig.registry,
+    credential: jfrogConfig.credential,
+]
+def ironbankPrefix = "${jfrogConfig.registry}/gi-gantuar-ironbank/"
+// Signed, but its SBOM attestations were signed under an earlier IronBank CA
+// that the chain does not include (checked 2026-12-01, on the latest build).
+// Signature-checked only until IronBank re-attests it.
+def sbomUnverifiable = [
+    "${ironbankPrefix}ironbank/ironbank-pipelines/oscap-podman",
+]
+// Images whose publisher does not sign them, so no signature can be verified.
+// Each needs a human's approval, recorded here; Verify Images fails on any
+// other unsigned image. Approval is by repository, so update-pins.sh digest
+// bumps keep it. Checked unsigned in Artifactory and upstream on 2026-12-01.
+def unsignedApproved = [
+    [repo: "${jfrogConfig.registry}/docker/alpine/helm",              approved_by: 'Jason Castonguay', date: '2026-12-01'],
+    [repo: "${jfrogConfig.registry}/docker/alpine/jmeter",            approved_by: 'Jason Castonguay', date: '2026-12-01'],
+    [repo: "${jfrogConfig.registry}/docker/anchore/grype",            approved_by: 'Jason Castonguay', date: '2026-12-01'],
+    [repo: "${jfrogConfig.registry}/docker/golangci/golangci-lint",   approved_by: 'Jason Castonguay', date: '2026-12-01'],
+    [repo: "${jfrogConfig.registry}/docker/jfrog/jfrog-cli-v2-jf",    approved_by: 'Jason Castonguay', date: '2026-12-01'],
+    [repo: "${jfrogConfig.registry}/docker/snyk/snyk",                approved_by: 'Jason Castonguay', date: '2026-12-01'],
+]
+// Every image the build runs, from the digest pins in resources/pods/ and the
+// demo Dockerfiles; collected in Fetch Source and checked in Verify Images.
+def pinnedImages = []
+
 // GitOps manifest repository configuration
 def gitopsConfig = [
     manifest_repo: 'https://github.com/CMS-Enterprise/delivery-pipeline-manifests.git',
@@ -31,18 +64,15 @@ def gitopsConfig = [
     git_credential: 'github-org-token'
 ]
 
-// Deployment configuration
-def deployConfig = [
-    namespaces: [
-        dev: 'delivery-demos-dev',
-        staging: 'delivery-demos-staging',
-        prod: 'delivery-demos-prod'
-    ],
-    clusters: [
-        dev: 'dev-cluster',
-        staging: 'staging-cluster',
-        prod: 'prod-cluster'
-    ]
+// Flux applies overlays/dev; Deploy to Dev only commits to it and then has Flux
+// reconcile. The Kustomization (clusters/dev/delivery-demos.yaml) has
+// wait: true, so reconcile succeeds only once every Deployment is healthy, and
+// timeout bounds it. kubeconfig-<cluster> is the credential fluxcdDeploy uses.
+def fluxConfig = [
+    kustomization: 'delivery-demos-dev',
+    namespace: 'flux-system',
+    timeout: '10m',
+    clusters: [dev: 'dev-cluster'],
 ]
 
 // Snyk configuration (if enabled)
@@ -99,10 +129,18 @@ def awsConfig = [
 ]
 
 def terraformConfig = awsConfig + [
-    terraform_dir: 'demos/terraform/environments/dev',
+    terraform_dir: 'demos/eks-fargate/terraform/environments/dev',
     // Set TF_PROVIDER_MIRROR once Artifactory proxies the Terraform registry;
     // until then providers come from registry.terraform.io behind the lock file.
     provider_mirror: env.TF_PROVIDER_MIRROR ?: '',
+    // State in an Artifactory Terraform backend repository once TF_STATE_REPO
+    // names one; terraformDeploy imports the jfrog-credentials token for it.
+    // Unset, state stays local to the pod, which is fine for plan only.
+    artifactory_state: env.TF_STATE_REPO ? [
+        repo: env.TF_STATE_REPO,
+        workspace: 'delivery-demos-eks-fargate-dev',
+        credential: 'jfrog-credentials',
+    ] : [:],
 ]
 
 // Notifications are best effort: a missing credential is logged, never fails
@@ -314,6 +352,14 @@ pipeline {
                 }
                 stash name: 'workspace', includes: '**', useDefaultExcludes: false
 
+                script {
+                    pinnedImages = sh(
+                        script: '''grep -rhoE 'artifactory[.]cloud[.]cms[.]gov/[a-z0-9._/-]+@sha256:[a-f0-9]{64}' \\
+                                       resources/pods demos/*/Dockerfile | sort -u''',
+                        returnStdout: true
+                    ).trim().tokenize('\n')
+                }
+
                 // Detect changed services immediately after checkout
                 script {
                     selected = changedServices(services: services, base_dir: 'demos')
@@ -333,6 +379,54 @@ pipeline {
                         flag: update_image_tags_flag,
                         branch: source_branch,
                         credential: gitopsConfig.git_credential
+                    )
+                }
+            }
+        }
+
+        // ─── Verify Images ───
+        // Before any later stage runs a pod or a Dockerfile pulls a base: the
+        // signature of every pinned image, and the signed SBOM of each, scanned
+        // with trivy and grype. The SBOM scans are report-only: these are
+        // IronBank's current builds, and the images this pipeline publishes are
+        // scanned, with failure, in Image Scans and SBOMs.
+        stage('Verify Images') {
+            steps {
+                script {
+                    def ironbank = pinnedImages.findAll { it.startsWith(ironbankPrefix) }
+                    // Anything else is unsigned, and runs only with an approval
+                    // in unsignedApproved. If a publisher starts signing, give
+                    // it a trust entry like ironbankTrust instead.
+                    def unapproved = []
+                    (pinnedImages - ironbank).each { image ->
+                        def approval = unsignedApproved.find { image.startsWith("${it.repo}@") }
+                        if (approval) {
+                            echo "Unsigned, approved by ${approval.approved_by} on ${approval.date}: ${image}"
+                        } else {
+                            unapproved << image
+                        }
+                    }
+                    if (unapproved) {
+                        error("Unsigned images without approval (add them to unsignedApproved once a human approves):\n  ${unapproved.join('\n  ')}")
+                    }
+                    def with_sbom = ironbank.findAll { image ->
+                        !sbomUnverifiable.any { repo -> image.startsWith("${repo}@") }
+                    }
+                    parallel(
+                        'Signatures: IronBank': {
+                            cosignVerify(ironbankTrust + [
+                                images: ironbank,
+                                stage: 'Cosign Verify: IronBank images'
+                            ])
+                        },
+                        'SBOMs: IronBank': {
+                            verifyAttestation(ironbankTrust + [
+                                images: with_sbom,
+                                output_name: 'sbom-ironbank',
+                                fail_on_vulnerability: false,
+                                stage: 'Verify SBOMs: IronBank images'
+                            ])
+                        }
                     )
                 }
             }
@@ -470,23 +564,6 @@ pipeline {
             }
         }
 
-        // TODO: How do you validate each container used in the build?
-        // Collect the keys, save them somewhere, and then verify.
-        //
-        // stage('Verify Base Images') {
-        //     steps {
-        //         script {
-        //             cosignVerify(jfrogConfig)
-        //             // cosign verify \
-        //             //   --certificate-identity 'registry1.dso.mil' \
-        //             //   --certificate-oidc-issuer-regexp '^$' \
-        //             //   --certificate-chain 'ironbank-signing-certificate-chain.pem' \
-        //             //   --insecure-ignore-tlog \
-        //             //   --insecure-ignore-sct=true \
-        //             //   artifactory.cloud.cms.gov/gi-gantuar-ironbank/ironbank/redhat/ubi/ubi9:9.6
-        //         }
-        //     }
-        // }
         // ─── Build and Publish Container Images ───
         stage('Build and Publish Images') {
             when { expression { has_services } }
@@ -553,12 +630,12 @@ pipeline {
                                 stage: "ClamAV: ${svc.name}"
                             ])
                             // oscap-podman image lacks SSG datastream content
-                            // openscapScan([
-                            //     image: image,
-                            //     skip_verify: true,
-                            //     output_name: "openscap-${svc.name}",
-                            //     stage: "OpenSCAP: ${svc.name}"
-                            // ])
+                            openscapScan([
+                                image: image,
+                                skip_verify: true,
+                                output_name: "openscap-${svc.name}",
+                                stage: "OpenSCAP: ${svc.name}"
+                            ])
                             grypeScan([
                                 image: image,
                                 fail_on_severity: 'high',
@@ -666,96 +743,101 @@ pipeline {
             }
         }
 
-        // ─── Update Image Tags (GitOps) ───
-        // Opt-in: only with /update-image-tags in the PR description.
-        stage('Update Image Tags') {
+        // ─── Deploy to Dev (GitOps) ───
+        // Opt-in: only with /update-image-tags in the PR description. The image
+        // tags are committed to the manifest repository and Flux applies them;
+        // nothing here applies to the cluster. If Flux does not report the
+        // rollout healthy within its timeout, the commit is reverted and Flux
+        // reconciles back to the previous images.
+        stage('Deploy to Dev') {
             when { expression { update_image_tags } }
             steps {
                 script {
-                    gitopsPromote(gitopsConfig + [
+                    def commit = gitopsPromote(gitopsConfig + [
                         environment_path: gitopsConfig.manifest_path_dev,
-                        image_overrides: verifiedImages
+                        image_overrides: verifiedImages,
+                        stage: 'GitOps: update dev image tags'
                     ], 'dev')
+                    if (!commit) {
+                        echo 'Dev already runs these images; nothing to reconcile'
+                        return
+                    }
+                    try {
+                        // Backstop over flux's own --timeout.
+                        timeout(time: 15, unit: 'MINUTES') {
+                            fluxcdDeploy(fluxConfig + [stage: 'Flux: reconcile dev'], 'dev')
+                        }
+                    } catch (err) {
+                        echo "Dev rollout failed (${err}); rolling back ${commit}"
+                        gitopsRevert(gitopsConfig + [commit: commit, stage: 'GitOps: roll back dev'], 'dev')
+                        timeout(time: 15, unit: 'MINUTES') {
+                            fluxcdDeploy(fluxConfig + [stage: 'Flux: reconcile dev rollback'], 'dev')
+                        }
+                        throw err
+                    }
                 }
             }
         }
 
-//        // ─── Deploy to Dev ───
-//        stage('Deploy to Dev') {
-//            when {
-//                expression { env.BRANCH_NAME == 'main' && has_services }
-//            }
-//            steps {
-//                script {
-//                    kustomizeDeploy([
-//                        overlay_path: gitopsConfig.manifest_path_dev,
-//                        namespaces: [dev: deployConfig.namespaces.dev],
-//                        clusters: [dev: deployConfig.clusters.dev]
-//                    ], 'dev')
-//                }
-//            }
-//        }
-//
-//        // ─── Dev Verification ───
-//        stage('Dev Verification') {
-//            when {
-//                expression { env.BRANCH_NAME == 'main' && has_services }
-//            }
-//            steps {
-//                script {
-//                    def branches = [:]
-//
-//                    // Same suites as Image Tests, pointed at the dev ingress.
-//                    // Assumes each service is routed at ${dev_base_url}/<name>.
-//                    selected.each { svc ->
-//                        def target = appTargets[svc.name]
-//                        def svc_url = "${dev_base_url}/${svc.name}"
-//                        branches["Dev Checks: ${svc.name}"] = {
-//                            smokeTest(url: "${svc_url}${target.health}", stage: "Dev Smoke: ${svc.name}")
-//                            playwrightTest(base_url: svc_url, working_dir: 'demos/e2e',
-//                                           output_name: "playwright-dev-${svc.name}",
-//                                           stage: "Dev Playwright: ${svc.name}")
-//                        }
-//                    }
-//
-//                    // JMeter load tests per service
-//                    selected.each { svc ->
-//                        branches["JMeter: ${svc.name}"] = {
-//                            jmeterTest([
-//                                test_plan: "demos/${svc.name}/tests/jmeter/test-plan.jmx",
-//                                // The plans hard-code protocol http; add a PROTOCOL
-//                                // property before pointing them at an https ingress.
-//                                threads: '10',
-//                                ramp_up: '30',
-//                                duration: '60',
-//                                output_name: "jmeter-dev-${svc.name}",
-//                                stage: "JMeter: ${svc.name}"
-//                            ])
-//                        }
-//                    }
-//
-//                    // DAST security scan (ZAP)
-//                    branches['DAST'] = {
-//                        podTemplate(yaml: readTrusted('resources/pods/zap.yaml')) {
-//                            node(POD_LABEL) {
-//                                container('zap') {
-//                                    sh """
-//                                        zap-baseline.py -t ${dev_base_url} \
-//                                            -r zap-report.html -J zap-report.json
-//                                    """
-//                                }
-//                                archiveArtifacts artifacts: 'zap-report.*', allowEmptyArchive: true
-//                            }
-//                        }
-//                    }
-//
-//                    parallel branches
-//                }
-//            }
-//        }
-//
-//        // TODO: Staging and Production deployment stages can be added here
-//        // following the pattern from templates/pod-pipeline/Jenkinsfile
+        // ─── Dev Verification ───
+        // After a deploy to dev; failures here are reported, not rolled back.
+        stage('Dev Verification') {
+            when { expression { update_image_tags } }
+            steps {
+                script {
+                    def branches = [:]
+
+                    // Same suites as Image Tests, pointed at the dev ingress.
+                    // Assumes each service is routed at ${dev_base_url}/<name>.
+                    selected.each { svc ->
+                        def target = appTargets[svc.name]
+                        def svc_url = "${dev_base_url}/${svc.name}"
+                        branches["Dev Checks: ${svc.name}"] = {
+                            smokeTest(url: "${svc_url}${target.health}", stage: "Dev Smoke: ${svc.name}")
+                            playwrightTest(base_url: svc_url, working_dir: 'demos/e2e',
+                                           output_name: "playwright-dev-${svc.name}",
+                                           stage: "Dev Playwright: ${svc.name}")
+                        }
+                    }
+
+                    // JMeter load tests per service
+                    selected.each { svc ->
+                        branches["JMeter: ${svc.name}"] = {
+                            jmeterTest([
+                                test_plan: "demos/${svc.name}/tests/jmeter/test-plan.jmx",
+                                // The plans hard-code protocol http; add a PROTOCOL
+                                // property before pointing them at an https ingress.
+                                threads: '10',
+                                ramp_up: '30',
+                                duration: '60',
+                                output_name: "jmeter-dev-${svc.name}",
+                                stage: "JMeter: ${svc.name}"
+                            ])
+                        }
+                    }
+
+                    // DAST security scan (ZAP)
+                    branches['DAST'] = {
+                        podTemplate(yaml: readTrusted('resources/pods/zap.yaml')) {
+                            node(POD_LABEL) {
+                                container('zap') {
+                                    sh """
+                                        zap-baseline.py -t ${dev_base_url} \
+                                            -r zap-report.html -J zap-report.json
+                                    """
+                                }
+                                archiveArtifacts artifacts: 'zap-report.*', allowEmptyArchive: true
+                            }
+                        }
+                    }
+
+                    parallel branches
+                }
+            }
+        }
+
+        // TODO: Staging and Production deployment stages can be added here
+        // following the pattern from templates/pod-pipeline/Jenkinsfile
 
     }
 

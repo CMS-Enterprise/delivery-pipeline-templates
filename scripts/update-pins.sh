@@ -138,7 +138,9 @@ IMAGES["ironbank/big-bang/base"]="gi-gantuar-ironbank latest"
 IMAGES["ironbank/google/golang/ubi9/golang-1.26"]="gi-gantuar-ironbank latest"
 IMAGES["ironbank/ironbank-pipelines/oscap-podman"]="gi-gantuar-ironbank latest"
 IMAGES["ironbank/ironbank-pipelines/pipeline-runner-alpine"]="gi-gantuar-ironbank latest"
-IMAGES["ironbank/opensource/alpinelinux/alpine"]="gi-gantuar-ironbank latest"
+# IronBank's alpine `latest` tag is stale (an older, unverifiable signing cert);
+# track the minor release instead.
+IMAGES["ironbank/opensource/alpinelinux/alpine"]="gi-gantuar-ironbank 3.24"
 IMAGES["ironbank/opensource/ansible/ansible"]="gi-gantuar-ironbank latest"
 IMAGES["ironbank/opensource/aquasec/trivy"]="gi-gantuar-ironbank latest"
 IMAGES["ironbank/opensource/argoproj/argocd"]="gi-gantuar-ironbank latest"
