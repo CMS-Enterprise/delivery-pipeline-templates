@@ -5,15 +5,19 @@
 // provider_mirror (a network mirror URL, e.g. an Artifactory Terraform remote's
 // .../api/terraform/<repo>/providers/) makes it the only provider source.
 //
-// artifactory_state keeps state in an Artifactory Terraform backend repository,
-// through Terraform's `remote` backend (Artifactory serves its state.v2 API):
+// Artifactory state, backend in the code: the code declares a `remote` backend
+// on the Artifactory host (Artifactory serves Terraform's state.v2 API), and
+// artifactory_credential names the usernamePassword credential whose password
+// (an access token) is imported as TF_TOKEN_<host>, the variable Terraform
+// reads for that host. A provider_mirror on the same host uses it too.
+// workspace sets TF_WORKSPACE: with `workspaces { prefix = "p-" }`, workspace
+// "dev" is state "p-dev".
+//
+// Artifactory state, backend generated: artifactory_state writes the backend
+// block into terraform_dir at run time, for code that declares none:
 //   [repo: '<backend repo key>', workspace: '<state name>',
 //    host: 'artifactory.cloud.cms.gov', credential: 'jfrog-credentials']
-// The step writes the backend block into terraform_dir at run time, so the code
-// must not declare a backend of its own. The credential's password (an access
-// token) is imported as TF_TOKEN_<host>, the variable Terraform reads for that
-// host; a provider_mirror on the same host is authenticated by it too, with or
-// without artifactory_state (artifactory_credential, default jfrog-credentials).
+// It imports the token the same way.
 void call(Map config = [:], String environment) {
     def tf_dir = config.terraform_dir ?: "terraform/environments/${environment}"
     def var_file = config.var_files?."${environment}" ?: "${environment}.tfvars"
@@ -25,7 +29,11 @@ void call(Map config = [:], String environment) {
         provider_mirror = "${provider_mirror}/"
     }
     def state = config.artifactory_state ?: [:]
-    def state_host = state.host ?: 'artifactory.cloud.cms.gov'
+    def state_host = state.host ?: config.artifactory_host ?: 'artifactory.cloud.cms.gov'
+    def workspace = config.workspace ?: ''
+    if (workspace && !(workspace ==~ /[A-Za-z0-9._-]+/)) {
+        error("terraformDeploy: invalid workspace '${workspace}'")
+    }
     if (state) {
         if (!state.repo || !state.workspace) {
             error('terraformDeploy: artifactory_state needs repo and workspace')
@@ -36,10 +44,10 @@ void call(Map config = [:], String environment) {
             }
         }
     }
-    // The Artifactory token is imported for the state backend, or for a mirror
-    // on that host. Not config.credential: callers merge awsConfig, whose
-    // credential is the AWS one.
-    def needs_token = state || provider_mirror.startsWith("https://${state_host}/")
+    // The Artifactory token is imported when a credential is named, for the
+    // generated backend, or for a mirror on that host. Not config.credential:
+    // callers merge awsConfig, whose credential is the AWS one.
+    def needs_token = config.artifactory_credential || state || provider_mirror.startsWith("https://${state_host}/")
     def artifactory_credential = needs_token ? (state.credential ?: config.artifactory_credential ?: 'jfrog-credentials') : ''
     // Terraform's credential variable for a host: dots become underscores and
     // dashes double underscores.
@@ -65,6 +73,9 @@ void call(Map config = [:], String environment) {
 }
 """
                     cli_env = ["TF_CLI_CONFIG_FILE=${cli_config}"]
+                }
+                if (workspace) {
+                    cli_env += ["TF_WORKSPACE=${workspace}"]
                 }
                 if (state) {
                     // Generated, not committed: the backend's repo key differs

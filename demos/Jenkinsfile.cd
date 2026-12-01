@@ -69,11 +69,11 @@ def awsConfig = [
 def terraformConfig = awsConfig + [
     terraform_dir: 'demos/eks-fargate/terraform/environments/dev',
     provider_mirror: env.TF_PROVIDER_MIRROR ?: '',
-    artifactory_state: env.TF_STATE_REPO ? [
-        repo: env.TF_STATE_REPO,
-        workspace: 'delivery-demos-eks-fargate-dev',
-        credential: 'jfrog-credentials',
-    ] : [:],
+    // State: the remote backend in the code (terraform.tf), the
+    // itopsplatf-terraform-state repo, workspace prefix demo-eks-; "dev" is
+    // state demo-eks-dev. The jfrog-credentials token is imported for it.
+    artifactory_credential: 'jfrog-credentials',
+    workspace: 'dev',
 ]
 
 def notifyConfig = [

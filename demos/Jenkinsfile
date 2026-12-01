@@ -133,14 +133,11 @@ def terraformConfig = awsConfig + [
     // Set TF_PROVIDER_MIRROR once Artifactory proxies the Terraform registry;
     // until then providers come from registry.terraform.io behind the lock file.
     provider_mirror: env.TF_PROVIDER_MIRROR ?: '',
-    // State in an Artifactory Terraform backend repository once TF_STATE_REPO
-    // names one; terraformDeploy imports the jfrog-credentials token for it.
-    // Unset, state stays local to the pod, which is fine for plan only.
-    artifactory_state: env.TF_STATE_REPO ? [
-        repo: env.TF_STATE_REPO,
-        workspace: 'delivery-demos-eks-fargate-dev',
-        credential: 'jfrog-credentials',
-    ] : [:],
+    // State: the remote backend in the code (terraform.tf), the
+    // itopsplatf-terraform-state repo, workspace prefix demo-eks-; "dev" is
+    // state demo-eks-dev. The jfrog-credentials token is imported for it.
+    artifactory_credential: 'jfrog-credentials',
+    workspace: 'dev',
 ]
 
 // Notifications are best effort: a missing credential is logged, never fails

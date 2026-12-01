@@ -97,13 +97,15 @@ permissions. It becomes the cluster's first admin.
 Before the first plan:
 
 1. Set `vpc_id` and `private_subnet_ids` in `dev.tfvars`.
-2. Set `TF_STATE_REPO` on the controller to an Artifactory Terraform backend
-   repository (package type `terraformbackend`) that `jfrog-credentials` can
-   write. `terraformDeploy` then writes a `remote` backend block for it
-   (workspace `delivery-demos-eks-fargate-dev`) and imports the credential's
-   token as `TF_TOKEN_artifactory_cloud_cms_gov`. The code itself declares no
-   backend. Without `TF_STATE_REPO`, state is local to the ephemeral pod and lost
-   after apply, so keep `auto_approve: false` until it is set.
+2. State lives in Artifactory. `terraform.tf` declares a `remote` backend on
+   `artifactory.cloud.cms.gov`, repository `itopsplatf-terraform-state`
+   (package type `terraformbackend`), with workspace prefix `demo-eks-`. The
+   pipeline passes `workspace: 'dev'` (`TF_WORKSPACE`), so its state is
+   `demo-eks-dev`. `terraformDeploy` imports the `jfrog-credentials` token as
+   `TF_TOKEN_artifactory_cloud_cms_gov`, which that account must be allowed to
+   use to write to the repository. With a prefix, Terraform may refuse to init
+   non-interactively until the workspace exists; if so, create it once with
+   `terraform workspace new dev`.
 
 Rollback for the infrastructure itself: revert the commit and re-run the
 plan/apply. Each EKS resource has an explicit `timeouts` block, so a stuck
